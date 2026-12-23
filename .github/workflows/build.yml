@@ -1,0 +1,1510 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.9'
+
+      - name: Create project files
+        run: |
+          mkdir -p "$(dirname 'settings.gradle')"
+          cat > 'settings.gradle' <<'END_OF_FILE'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "MyFiles"
+          include ':app'
+          END_OF_FILE
+          mkdir -p "$(dirname 'build.gradle')"
+          cat > 'build.gradle' <<'END_OF_FILE'
+          plugins { id 'com.android.application' version '8.7.3' apply false }
+          END_OF_FILE
+          mkdir -p "$(dirname 'gradle.properties')"
+          cat > 'gradle.properties' <<'END_OF_FILE'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx3g
+          END_OF_FILE
+          mkdir -p "$(dirname 'app/build.gradle')"
+          cat > 'app/build.gradle' <<'END_OF_FILE'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.myfiles.manager'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.myfiles.manager'
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+                  ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              packaging { resources { excludes += ['META-INF/DEPENDENCIES', 'META-INF/LICENSE*', 'META-INF/NOTICE*', 'META-INF/versions/**'] } }
+          }
+          dependencies {
+              implementation 'androidx.core:core:1.13.1'
+              implementation 'dev.rikka.shizuku:api:13.1.5'
+              implementation 'dev.rikka.shizuku:provider:13.1.5'
+              implementation 'com.google.mlkit:face-detection:16.1.7'
+              implementation 'com.google.mlkit:text-recognition:16.0.1'
+              implementation 'net.lingala.zip4j:zip4j:2.11.5'
+              implementation 'org.apache.commons:commons-compress:1.27.1'
+              implementation 'org.tukaani:xz:1.10'
+              implementation 'com.github.junrar:junrar:7.5.5'
+          }
+          END_OF_FILE
+          mkdir -p "$(dirname 'app/src/main/AndroidManifest.xml')"
+          cat > 'app/src/main/AndroidManifest.xml' <<'END_OF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+              <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+              <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.LAUNCHER" />
+                  </intent>
+              </queries>
+              <application
+                  android:label="My Files"
+                  android:icon="@drawable/icon"
+                  android:allowBackup="false"
+                  android:largeHeap="true"
+                  android:requestLegacyExternalStorage="true"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <activity android:name=".VisionActivity" android:configChanges="orientation|screenSize|keyboardHidden" />
+                  <activity android:name=".ViewerActivity" android:configChanges="orientation|screenSize|keyboardHidden" />
+                  <provider android:name="androidx.core.content.FileProvider"
+                      android:authorities="${applicationId}.files" android:exported="false"
+                      android:grantUriPermissions="true">
+                      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/paths" />
+                  </provider>
+                  <provider android:name="rikka.shizuku.ShizukuProvider"
+                      android:authorities="${applicationId}.shizuku" android:multiprocess="false"
+                      android:enabled="true" android:exported="true"
+                      android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+                  <meta-data android:name="moe.shizuku.client.V3_SUPPORT" android:value="true" />
+              </application>
+          </manifest>
+          END_OF_FILE
+          mkdir -p "$(dirname 'app/src/main/res/xml/paths.xml')"
+          cat > 'app/src/main/res/xml/paths.xml' <<'END_OF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths>
+              <external-path name="sd" path="." />
+              <cache-path name="cache" path="." />
+              <root-path name="root" path="." />
+          </paths>
+          END_OF_FILE
+          mkdir -p "$(dirname 'app/src/main/res/drawable/icon.xml')"
+          cat > 'app/src/main/res/drawable/icon.xml' <<'END_OF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#004F58" android:pathData="M0,0h108v108h-108z" />
+              <path android:fillColor="#A6EEFA" android:pathData="M24,32h22l8,9h30v38h-60z" />
+          </vector>
+          END_OF_FILE
+
+      - name: Write Arc.java
+        run: |
+          mkdir -p "$(dirname 'app/src/main/java/com/myfiles/manager/Arc.java')"
+          cat > 'app/src/main/java/com/myfiles/manager/Arc.java' <<'END_OF_FILE'
+          package com.myfiles.manager;
+
+          import com.github.junrar.Archive;
+          import com.github.junrar.rarfile.FileHeader;
+          import java.io.*;
+          import java.util.*;
+          import net.lingala.zip4j.ZipFile;
+          import net.lingala.zip4j.model.ZipParameters;
+          import net.lingala.zip4j.model.enums.EncryptionMethod;
+          import org.apache.commons.compress.archivers.ArchiveEntry;
+          import org.apache.commons.compress.archivers.ArchiveInputStream;
+          import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry;
+          import org.apache.commons.compress.archivers.sevenz.SevenZFile;
+          import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
+          import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream;
+          import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
+          import org.apache.commons.compress.compressors.xz.XZCompressorInputStream;
+
+          /** ZIP, 7z, RAR (v4), TAR, GZ, BZ2, XZ. */
+          public class Arc {
+              static File safe(File dir, String name) throws IOException {
+                  File f = new File(dir, name.replace('\\', '/'));
+                  if (!(f.getCanonicalPath() + "/").startsWith(dir.getCanonicalPath() + "/"))
+                      throw new IOException("Unsafe file name in archive: " + name);
+                  return f;
+              }
+
+              static void put(File out, InputStream in) throws IOException {
+                  File p = out.getParentFile();
+                  if (p != null) p.mkdirs();
+                  try (OutputStream o = new FileOutputStream(out)) { Fs.copy(in, o); }
+              }
+
+              /** dest == null only lists names. */
+              public static List<String> process(File a, File dest, String pass) throws Exception {
+                  List<String> names = new ArrayList<>();
+                  String n = a.getName().toLowerCase(Locale.US);
+                  char[] pw = pass == null || pass.isEmpty() ? null : pass.toCharArray();
+                  if (dest != null) dest.mkdirs();
+                  if (n.endsWith(".zip") || n.endsWith(".jar") || n.endsWith(".apk")) {
+                      try (ZipFile z = new ZipFile(a)) {
+                          if (pw != null) z.setPassword(pw);
+                          for (net.lingala.zip4j.model.FileHeader h : z.getFileHeaders()) {
+                              names.add(h.getFileName());
+                              if (dest == null) continue;
+                              File out = safe(dest, h.getFileName());
+                              if (h.isDirectory()) out.mkdirs();
+                              else try (InputStream in = z.getInputStream(h)) { put(out, in); }
+                          }
+                      }
+                  } else if (n.endsWith(".7z")) {
+                      try (SevenZFile z = SevenZFile.builder().setFile(a).setPassword(pw).get()) {
+                          SevenZArchiveEntry e;
+                          while ((e = z.getNextEntry()) != null) {
+                              names.add(e.getName());
+                              if (dest == null) continue;
+                              File out = safe(dest, e.getName());
+                              if (e.isDirectory()) { out.mkdirs(); continue; }
+                              out.getParentFile().mkdirs();
+                              try (OutputStream o = new FileOutputStream(out)) {
+                                  byte[] b = new byte[65536]; int r;
+                                  while ((r = z.read(b)) > 0) o.write(b, 0, r);
+                              }
+                          }
+                      }
+                  } else if (n.endsWith(".rar")) {
+                      try (Archive r = new Archive(a, pass)) {
+                          for (FileHeader h : r.getFileHeaders()) {
+                              names.add(h.getFileName());
+                              if (dest == null) continue;
+                              File out = safe(dest, h.getFileName().replace('\\', '/'));
+                              if (h.isDirectory()) { out.mkdirs(); continue; }
+                              out.getParentFile().mkdirs();
+                              try (OutputStream o = new FileOutputStream(out)) { r.extractFile(h, o); }
+                          }
+                      }
+                  } else {
+                      InputStream in = new BufferedInputStream(new FileInputStream(a));
+                      try {
+                          String inner = a.getName();
+                          if (n.endsWith(".gz") || n.endsWith(".tgz")) in = new GzipCompressorInputStream(in, true);
+                          else if (n.endsWith(".bz2")) in = new BZip2CompressorInputStream(in, true);
+                          else if (n.endsWith(".xz")) in = new XZCompressorInputStream(in, true);
+                          if (n.endsWith(".tar") || n.endsWith(".tgz") || n.contains(".tar.")) {
+                              ArchiveInputStream<? extends ArchiveEntry> t = new TarArchiveInputStream(in);
+                              ArchiveEntry e;
+                              while ((e = t.getNextEntry()) != null) {
+                                  names.add(e.getName());
+                                  if (dest == null) continue;
+                                  File out = safe(dest, e.getName());
+                                  if (e.isDirectory()) out.mkdirs(); else put(out, t);
+                              }
+                          } else if (n.endsWith(".gz") || n.endsWith(".bz2") || n.endsWith(".xz")) {
+                              inner = inner.substring(0, inner.lastIndexOf('.'));
+                              names.add(inner);
+                              if (dest != null) put(safe(dest, inner), in);
+                          } else throw new IOException("Ye archive format support nahi hai");
+                      } finally { in.close(); }
+                  }
+                  return names;
+              }
+
+              public static void zip(List<String> paths, File out, String pass) throws Exception {
+                  ZipParameters p = new ZipParameters();
+                  boolean enc = pass != null && !pass.isEmpty();
+                  if (enc) { p.setEncryptFiles(true); p.setEncryptionMethod(EncryptionMethod.AES); }
+                  try (ZipFile z = enc ? new ZipFile(out, pass.toCharArray()) : new ZipFile(out)) {
+                      for (String s : paths) {
+                          File f = new File(s);
+                          if (f.isDirectory()) z.addFolder(f, p); else z.addFile(f, p);
+                      }
+                  }
+              }
+          }
+          END_OF_FILE
+
+      - name: Write FileAdapter.java
+        run: |
+          mkdir -p "$(dirname 'app/src/main/java/com/myfiles/manager/FileAdapter.java')"
+          cat > 'app/src/main/java/com/myfiles/manager/FileAdapter.java' <<'END_OF_FILE'
+          package com.myfiles.manager;
+
+          import android.content.Context;
+          import android.text.TextUtils;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.widget.*;
+          import java.text.DateFormat;
+          import java.util.*;
+
+          public class FileAdapter extends BaseAdapter {
+              final Context c;
+              public List<Fs.Item> items = new ArrayList<>();
+              public final LinkedHashSet<String> selected = new LinkedHashSet<>();
+
+              FileAdapter(Context c) { this.c = c; }
+              public int getCount() { return items.size(); }
+              public Object getItem(int i) { return items.get(i); }
+              public long getItemId(int i) { return i; }
+
+              public View getView(int pos, View v, ViewGroup parent) {
+                  if (v == null) {
+                      LinearLayout row = Ui.box(c, false);
+                      row.setPadding(Ui.dp(c, 16), Ui.dp(c, 8), Ui.dp(c, 16), Ui.dp(c, 8));
+                      FrameLayout f = new FrameLayout(c);
+                      TextView icon = Ui.text(c, "", 22, Ui.ICON);
+                      icon.setGravity(Gravity.CENTER);
+                      ImageView img = new ImageView(c);
+                      f.addView(icon, -1, -1);
+                      f.addView(img, -1, -1);
+                      row.addView(f, Ui.dp(c, 48), Ui.dp(c, 48));
+                      LinearLayout col = Ui.box(c, true);
+                      col.setPadding(Ui.dp(c, 16), 0, 0, 0);
+                      TextView name = Ui.text(c, "", 16, Ui.TEXT);
+                      name.setSingleLine(); name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                      col.addView(name);
+                      col.addView(Ui.text(c, "", 13, Ui.SUB));
+                      row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
+                      v = row;
+                  }
+                  Fs.Item it = items.get(pos);
+                  LinearLayout row = (LinearLayout) v;
+                  FrameLayout f = (FrameLayout) row.getChildAt(0);
+                  TextView icon = (TextView) f.getChildAt(0);
+                  ImageView img = (ImageView) f.getChildAt(1);
+                  LinearLayout col = (LinearLayout) row.getChildAt(1);
+                  boolean sel = selected.contains(it.path);
+                  row.setBackgroundColor(sel ? Ui.ACCENT : 0);
+                  ((TextView) col.getChildAt(0)).setText(it.name);
+                  ((TextView) col.getChildAt(1)).setText((it.dir ? "Folder" : Fs.size(it.size)) + "  •  "
+                          + DateFormat.getDateInstance().format(new Date(it.time)));
+                  icon.setText(it.dir ? "📁" : Fs.isAudio(it.name) ? "🎵" : Fs.isArchive(it.name) ? "🗜" : Fs.isVideo(it.name) ? "🎬" : "📄");
+                  if (!it.dir && (Fs.isImage(it.name) || Fs.isVideo(it.name)) && !Fs.needsShell(it.path)) Ui.thumb(img, it.path);
+                  else { img.setTag(null); img.setImageBitmap(null); }
+                  return v;
+              }
+          }
+          END_OF_FILE
+
+      - name: Write Fs.java
+        run: |
+          mkdir -p "$(dirname 'app/src/main/java/com/myfiles/manager/Fs.java')"
+          cat > 'app/src/main/java/com/myfiles/manager/Fs.java' <<'END_OF_FILE'
+          package com.myfiles.manager;
+
+          import android.content.pm.PackageManager;
+          import android.os.Environment;
+          import java.io.*;
+          import java.lang.reflect.Method;
+          import java.nio.charset.StandardCharsets;
+          import java.util.*;
+          import rikka.shizuku.Shizuku;
+
+          /** All file access. Protected paths go through the Shizuku shell. */
+          public class Fs {
+              public static final String SD = Environment.getExternalStorageDirectory().getAbsolutePath();
+
+              public static class Item {
+                  public String path, name; public boolean dir; public long size, time;
+                  public Item(String path, boolean dir, long size, long time) {
+                      this.path = path; this.dir = dir; this.size = size; this.time = time;
+                      name = path.substring(path.lastIndexOf('/') + 1);
+                  }
+              }
+
+              public static boolean needsShell(String p) {
+                  if (!(p.equals(SD) || p.startsWith(SD + "/"))) return !p.startsWith("/storage/") || p.contains("/Android/");
+                  String r = p.substring(SD.length()) + "/";
+                  return r.startsWith("/Android/data/") || r.startsWith("/Android/obb/");
+              }
+
+              public static boolean shizukuReady() {
+                  try { return Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED; }
+                  catch (Throwable e) { return false; }
+              }
+
+              static String q(String s) { return "'" + s.replace("'", "'\\''") + "'"; }
+
+              static Process shell(String cmd) throws IOException {
+                  if (!shizukuReady()) throw new IOException("Shizuku start karke permission dijiye");
+                  try {
+                      Method m = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
+                      m.setAccessible(true);
+                      return (Process) m.invoke(null, new String[]{"sh", "-c", cmd}, null, null);
+                  } catch (Exception e) { throw new IOException("Shizuku error: " + e.getMessage()); }
+              }
+
+              static String run(String cmd) throws IOException {
+                  Process p = shell("{ " + cmd + " ; } 2>&1");
+                  ByteArrayOutputStream out = new ByteArrayOutputStream();
+                  copy(p.getInputStream(), out);
+                  try { if (p.waitFor() != 0) throw new IOException(out.toString("UTF-8").trim()); }
+                  catch (InterruptedException e) { throw new IOException("Ruk gaya"); }
+                  return out.toString("UTF-8");
+              }
+
+              public static void copy(InputStream in, OutputStream out) throws IOException {
+                  byte[] b = new byte[65536]; int n;
+                  while ((n = in.read(b)) > 0) out.write(b, 0, n);
+              }
+
+              public static List<Item> list(String dir) throws IOException {
+                  List<Item> res = new ArrayList<>();
+                  if (needsShell(dir)) {
+                      // Each record: type|size|time|path, followed by a marker so names with newlines stay intact
+                      String out = run("find " + q(dir.endsWith("/") ? dir : dir + "/") + " -mindepth 1 -maxdepth 1 -exec stat -c '//REC//%F|%s|%Y|%n' {} + 2>/dev/null || true");
+                      for (String rec : out.split("//REC//")) {
+                          if (rec.endsWith("\n")) rec = rec.substring(0, rec.length() - 1);
+                          String[] a = rec.split("\\|", 4);
+                          if (a.length < 4) continue;
+                          try { res.add(new Item(a[3].replace("//", "/"), a[0].equals("directory"), Long.parseLong(a[1]), Long.parseLong(a[2]) * 1000)); }
+                          catch (NumberFormatException ignored) { }
+                      }
+                  } else {
+                      File[] fs = new File(dir).listFiles();
+                      if (fs == null) throw new IOException("Folder nahi khul saka (permission check karein)");
+                      for (File f : fs) res.add(new Item(f.getAbsolutePath(), f.isDirectory(), f.length(), f.lastModified()));
+                  }
+                  return res;
+              }
+
+              public static boolean exists(String p) {
+                  if (!needsShell(p)) return new File(p).exists();
+                  try { run("test -e " + q(p)); return true; } catch (IOException e) { return false; }
+              }
+
+              public static InputStream in(String p) throws IOException {
+                  return needsShell(p) ? shell("cat " + q(p)).getInputStream() : new FileInputStream(p);
+              }
+
+              public static void write(String p, byte[] data) throws IOException {
+                  if (needsShell(p)) {
+                      Process pr = shell("cat > " + q(p));
+                      try (OutputStream o = pr.getOutputStream()) { o.write(data); }
+                      try { if (pr.waitFor() != 0) throw new IOException("Save nahi hua"); }
+                      catch (InterruptedException e) { throw new IOException("Ruk gaya"); }
+                  } else {
+                      try (OutputStream o = new FileOutputStream(p)) { o.write(data); }
+                  }
+              }
+
+              /** Returns a normal readable file; protected files are copied into cache first. */
+              public static File local(File cache, String p) throws IOException {
+                  if (!needsShell(p)) return new File(p);
+                  File d = new File(cache, "open/" + Integer.toHexString(p.hashCode()));
+                  d.mkdirs();
+                  File f = new File(d, new File(p).getName());
+                  try (InputStream i = in(p); OutputStream o = new FileOutputStream(f)) { copy(i, o); }
+                  return f;
+              }
+
+              public static void mkdir(String p) throws IOException {
+                  if (needsShell(p)) run("mkdir " + q(p));
+                  else if (!new File(p).mkdir()) throw new IOException("Folder nahi bana");
+              }
+
+              public static void delete(String p) throws IOException {
+                  if (p.equals("/") || p.equals(SD)) throw new IOException("Ye folder delete nahi kar sakte");
+                  if (needsShell(p)) { run("rm -rf " + q(p)); return; }
+                  deleteLocal(new File(p));
+              }
+
+              static boolean isLink(File f) { return java.nio.file.Files.isSymbolicLink(f.toPath()); }
+
+              private static void deleteLocal(File f) throws IOException {
+                  if (f.isDirectory() && !isLink(f)) {
+                      File[] c = f.listFiles();
+                      if (c != null) for (File x : c) deleteLocal(x);
+                  }
+                  if (!f.delete()) throw new IOException("Delete nahi hua: " + f.getName());
+              }
+
+              /** A name in dir that does not overwrite anything. */
+              public static String free(String dir, String name) {
+                  String p = dir + "/" + name;
+                  int dot = name.lastIndexOf('.');
+                  String base = dot > 0 ? name.substring(0, dot) : name, ext = dot > 0 ? name.substring(dot) : "";
+                  for (int i = 1; exists(p); i++) p = dir + "/" + base + " (" + i + ")" + ext;
+                  return p;
+              }
+
+              public static void transfer(String src, String dst, boolean move) throws IOException {
+                  if ((dst + "/").startsWith(src + "/")) throw new IOException("Folder ko usi ke andar nahi daal sakte");
+                  if (needsShell(src) || needsShell(dst)) {
+                      run((move ? "mv " : "cp -r ") + q(src) + " " + q(dst));
+                      return;
+                  }
+                  File s = new File(src), d = new File(dst);
+                  if (move && s.renameTo(d)) return;
+                  copyLocal(s, d);
+                  if (move) deleteLocal(s);
+              }
+
+              private static void copyLocal(File s, File d) throws IOException {
+                  if (s.isDirectory()) {
+                      if (!d.isDirectory() && !d.mkdirs()) throw new IOException("Folder nahi bana: " + d.getName());
+                      File[] c = s.listFiles();
+                      if (c == null) throw new IOException("Padh nahi saka: " + s.getName());
+                      for (File x : c) copyLocal(x, new File(d, x.getName()));
+                  } else {
+                      try (InputStream i = new FileInputStream(s); OutputStream o = new FileOutputStream(d)) { copy(i, o); }
+                  }
+              }
+
+              public static String size(long n) {
+                  if (n < 1024) return n + " B";
+                  String[] u = {"KB", "MB", "GB", "TB"};
+                  double v = n; int i = -1;
+                  do { v /= 1024; i++; } while (v >= 1024 && i < 3);
+                  return String.format(Locale.US, v < 10 ? "%.1f %s" : "%.0f %s", v, u[i]);
+              }
+
+              static String ext(String n) { int i = n.lastIndexOf('.'); return i < 0 ? "" : n.substring(i + 1).toLowerCase(Locale.US); }
+              static boolean in(String n, String list) { String e = ext(n); return !e.isEmpty() && (" " + list + " ").contains(" " + e + " "); }
+              public static boolean isImage(String n) { return in(n, "jpg jpeg png gif webp bmp heic heif"); }
+              public static boolean isVideo(String n) { return in(n, "mp4 mkv webm 3gp avi mov m4v ts"); }
+              public static boolean isAudio(String n) { return in(n, "mp3 m4a aac wav ogg flac opus amr"); }
+              public static boolean isDoc(String n) { return in(n, "pdf doc docx xls xlsx ppt pptx txt odt csv epub"); }
+              public static boolean isArchive(String n) { return in(n, "zip rar 7z tar gz tgz bz2 xz jar"); }
+
+              static byte[] utf8(String s) { return s.getBytes(StandardCharsets.UTF_8); }
+          }
+          END_OF_FILE
+
+      - name: Write MainActivity.java
+        run: |
+          mkdir -p "$(dirname 'app/src/main/java/com/myfiles/manager/MainActivity.java')"
+          cat > 'app/src/main/java/com/myfiles/manager/MainActivity.java' <<'END_OF_FILE'
+          package com.myfiles.manager;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.content.pm.PackageManager;
+          import android.content.pm.ResolveInfo;
+          import android.net.Uri;
+          import android.os.*;
+          import android.provider.Settings;
+          import android.text.Editable;
+          import android.text.TextWatcher;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.widget.*;
+          import java.io.File;
+          import java.util.*;
+          import rikka.shizuku.Shizuku;
+
+          public class MainActivity extends Activity {
+              static final String TRASH = Fs.SD + "/.FilesTrash";
+              static volatile List<Fs.Item> all = new ArrayList<>();
+
+              FrameLayout root;
+              LinearLayout page, actions;
+              TextView heading;
+              ListView list;
+              FileAdapter adapter;
+              String dir, mode = "home", query = "";
+              List<Fs.Item> source = new ArrayList<>();
+              List<String> clip = new ArrayList<>();
+              boolean cut;
+              int generation;
+              SharedPreferences prefs;
+
+              final Shizuku.OnRequestPermissionResultListener permission = (code, result) ->
+                      Ui.toast(this, result == PackageManager.PERMISSION_GRANTED ? "Shizuku connected" : "Shizuku permission nahi mili");
+
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  prefs = getSharedPreferences("p", 0);
+                  root = new FrameLayout(this);
+                  root.setBackgroundColor(Ui.BG);
+                  root.setFitsSystemWindows(true);
+                  setContentView(root);
+                  Shizuku.addRequestPermissionResultListener(permission);
+                  askStorage();
+                  home();
+              }
+
+              @Override protected void onDestroy() {
+                  Shizuku.removeRequestPermissionResultListener(permission);
+                  super.onDestroy();
+              }
+
+              boolean hasStorage() {
+                  if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
+                  return checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+              }
+
+              void askStorage() {
+                  if (hasStorage()) return;
+                  if (Build.VERSION.SDK_INT >= 30) {
+                      Ui.confirm(this, "Files dekhne ke liye 'All files access' on karein", () -> {
+                          try {
+                              startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                      Uri.parse("package:" + getPackageName())));
+                          } catch (Exception e) {
+                              startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                          }
+                      });
+                  } else requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 1);
+              }
+
+              @Override protected void onResume() {
+                  super.onResume();
+                  if (hasStorage()) scan();
+              }
+
+              void scan() {
+                  final List<Fs.Item> out = new ArrayList<>();
+                  Ui.bg(this, () -> walk(new File(Fs.SD), out), () -> {
+                      all = out;
+                      if (mode.equals("home")) home();
+                  });
+              }
+
+              static void walk(File d, List<Fs.Item> out) {
+                  File[] c = d.listFiles();
+                  if (c == null) return;
+                  for (File f : c) {
+                      if (f.getName().startsWith(".") || Fs.needsShell(f.getAbsolutePath()) || Fs.isLink(f)) continue;
+                      if (f.isDirectory()) walk(f, out);
+                      else out.add(new Fs.Item(f.getAbsolutePath(), false, f.length(), f.lastModified()));
+                  }
+              }
+
+              static List<Fs.Item> category(String k) {
+                  List<Fs.Item> r = new ArrayList<>();
+                  for (Fs.Item i : all) {
+                      boolean ok = k.equals("Downloads") ? i.path.startsWith(Fs.SD + "/Download/")
+                              : k.equals("Images") ? Fs.isImage(i.name) : k.equals("Videos") ? Fs.isVideo(i.name)
+                              : k.equals("Audio") ? Fs.isAudio(i.name) : k.equals("Documents") ? Fs.isDoc(i.name)
+                              : k.equals("Archives") ? Fs.isArchive(i.name)
+                              : k.equals("Large files") ? i.size > 50L * 1024 * 1024 : Fs.ext(i.name).equals("apk");
+                      if (ok) r.add(i);
+                  }
+                  Collections.sort(r, (x, y) -> Long.compare(y.time, x.time));
+                  return r;
+              }
+
+              TextView card(String label, String sub, View.OnClickListener l) {
+                  TextView t = Ui.text(this, sub.isEmpty() ? label : label + "\n" + sub, 16, Ui.TEXT);
+                  t.setBackground(Ui.round(this, Ui.CARD, 20));
+                  t.setPadding(Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16));
+                  t.setGravity(Gravity.CENTER_VERTICAL);
+                  t.setMinHeight(Ui.dp(this, 76));
+                  t.setOnClickListener(l);
+                  return t;
+              }
+
+              void grid(LinearLayout parent, List<TextView> cards) {
+                  for (int i = 0; i < cards.size(); i += 2) {
+                      LinearLayout row = Ui.box(this, false);
+                      for (int j = i; j < i + 2; j++) {
+                          LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, 1);
+                          p.setMargins(Ui.dp(this, 5), Ui.dp(this, 5), Ui.dp(this, 5), Ui.dp(this, 5));
+                          row.addView(j < cards.size() ? cards.get(j) : new View(this), p);
+                      }
+                      parent.addView(row, -1, -2);
+                  }
+              }
+
+              void section(LinearLayout p, String s) {
+                  TextView t = Ui.text(this, s, 20, Ui.TEXT);
+                  t.setPadding(Ui.dp(this, 8), Ui.dp(this, 20), 0, Ui.dp(this, 8));
+                  p.addView(t);
+              }
+
+              void home() {
+                  mode = "home"; dir = null; generation++;
+                  root.removeAllViews();
+                  ScrollView scroll = new ScrollView(this);
+                  LinearLayout l = Ui.box(this, true);
+                  l.setPadding(Ui.dp(this, 11), Ui.dp(this, 12), Ui.dp(this, 11), Ui.dp(this, 100));
+                  scroll.addView(l);
+
+                  LinearLayout bar = Ui.box(this, false);
+                  bar.setBackground(Ui.round(this, Ui.CARD, 30));
+                  bar.addView(Ui.button(this, "☰", v -> drawer()));
+                  bar.addView(Ui.button(this, "Search files", v -> Ui.ask(this, "Search", "", s -> {
+                      query = s; show("Search: " + s, search(s), "search");
+                  })), new LinearLayout.LayoutParams(0, -2, 1));
+                  bar.addView(Ui.button(this, "🔍", v -> Ui.ask(this, "Search", "", s -> show("Search: " + s, search(s), "search"))));
+                  l.addView(bar);
+
+                  List<Fs.Item> recent = new ArrayList<>(category("Images"));
+                  if (!recent.isEmpty()) {
+                      HorizontalScrollView h = new HorizontalScrollView(this);
+                      LinearLayout r = Ui.box(this, false);
+                      for (int i = 0; i < Math.min(10, recent.size()); i++) {
+                          String path = recent.get(i).path;
+                          ImageView img = new ImageView(this);
+                          img.setBackground(Ui.round(this, Ui.CARD, 20));
+                          img.setClipToOutline(true);
+                          Ui.thumb(img, path);
+                          img.setOnClickListener(v -> Ui.open(this, path));
+                          LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(Ui.dp(this, 150), Ui.dp(this, 150));
+                          p.setMargins(Ui.dp(this, 5), Ui.dp(this, 14), Ui.dp(this, 5), 0);
+                          r.addView(img, p);
+                      }
+                      h.addView(r);
+                      l.addView(h);
+                  }
+
+                  section(l, "Categories");
+                  List<TextView> cards = new ArrayList<>();
+                  String[][] cats = {{"Downloads", "⤓"}, {"Images", "🖼"}, {"Videos", "🎬"}, {"Audio", "🎵"}, {"Documents", "📄"}, {"Archives", "🗜"}};
+                  for (String[] k : cats) {
+                      long s = 0;
+                      for (Fs.Item i : category(k[0])) s += i.size;
+                      cards.add(card(k[1] + "  " + k[0], Fs.size(s), v -> {
+                          if (k[0].equals("Downloads")) browse(Fs.SD + "/Download");
+                          else show(k[0], category(k[0]), "category");
+                      }));
+                  }
+                  cards.add(card("⠿  Apps", "Installed", v -> apps()));
+                  cards.add(card("👁  Vision", "Faces, documents", v -> startActivity(new Intent(this, VisionActivity.class))));
+                  grid(l, cards);
+
+                  section(l, "Collections");
+                  List<TextView> col = new ArrayList<>();
+                  col.add(card("☆  Starred", "", v -> starred()));
+                  col.add(card("🗑  Trash", "", v -> trash()));
+                  grid(l, col);
+
+                  section(l, "All storage");
+                  StatFs st = new StatFs(Fs.SD);
+                  List<TextView> sto = new ArrayList<>();
+                  sto.add(card("📱  Internal storage", Fs.size(st.getAvailableBytes()) + " free", v -> browse(Fs.SD)));
+                  sto.add(card("⚙  Root / system", "Shizuku", v -> { if (needShizuku()) browse("/"); }));
+                  File[] ext = getExternalFilesDirs(null);
+                  for (int i = 1; i < ext.length; i++) {
+                      if (ext[i] == null) continue;
+                      String p = ext[i].getAbsolutePath();
+                      int cutAt = p.indexOf("/Android/");
+                      if (cutAt > 0) { String sd = p.substring(0, cutAt); sto.add(card("💾  SD card / USB", "", v -> browse(sd))); }
+                  }
+                  grid(l, sto);
+                  root.addView(scroll);
+              }
+
+              boolean needShizuku() {
+                  if (Fs.shizukuReady()) return true;
+                  try {
+                      if (Shizuku.pingBinder()) Shizuku.requestPermission(7);
+                      else Ui.toast(this, "Pehle Shizuku app kholkar service start karein");
+                  } catch (Throwable e) { Ui.toast(this, "Shizuku nahi mila"); }
+                  return false;
+              }
+
+              void drawer() {
+                  String[] m = {"Clean: large files", "Clean: APK files", "Trash", "Shizuku connect", "Show/hide hidden files", "Refresh"};
+                  new AlertDialog.Builder(this).setTitle("Files").setItems(m, (d, i) -> {
+                      if (i == 0) show("Large files", category("Large files"), "category");
+                      else if (i == 1) show("APK files", category("APK"), "category");
+                      else if (i == 2) trash();
+                      else if (i == 3) { if (needShizuku()) Ui.toast(this, "Shizuku ready, uid " + Shizuku.getUid()); }
+                      else if (i == 4) {
+                          prefs.edit().putBoolean("hidden", !prefs.getBoolean("hidden", false)).apply();
+                          Ui.toast(this, "Hidden files: " + (prefs.getBoolean("hidden", false) ? "ON" : "OFF"));
+                      } else scan();
+                  }).show();
+              }
+
+              List<Fs.Item> search(String s) {
+                  List<Fs.Item> r = new ArrayList<>();
+                  for (Fs.Item i : all) if (i.name.toLowerCase().contains(s.toLowerCase())) r.add(i);
+                  return r;
+              }
+
+              void listPage(String title) {
+                  root.removeAllViews();
+                  page = Ui.box(this, true);
+                  LinearLayout top = Ui.box(this, false);
+                  top.addView(Ui.button(this, "←", v -> onBackPressed()));
+                  heading = Ui.title(this, title);
+                  top.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+                  top.addView(Ui.button(this, "⋮", v -> menu()));
+                  page.addView(top);
+                  EditText find = new EditText(this);
+                  find.setHint("Is list me search karein");
+                  find.setSingleLine(); find.setTextColor(Ui.TEXT); find.setHintTextColor(Ui.SUB);
+                  find.addTextChangedListener(new TextWatcher() {
+                      public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+                      public void onTextChanged(CharSequence s, int a, int b, int c) { }
+                      public void afterTextChanged(Editable e) { query = e.toString(); refreshList(); }
+                  });
+                  page.addView(find);
+                  list = new ListView(this);
+                  adapter = new FileAdapter(this);
+                  list.setAdapter(adapter);
+                  list.setOnItemClickListener((p, v, i, id) -> {
+                      Fs.Item it = adapter.items.get(i);
+                      if (!adapter.selected.isEmpty()) toggle(it);
+                      else if (mode.equals("trash")) trashItem(it);
+                      else if (it.dir) browse(it.path);
+                      else Ui.open(this, it.path);
+                  });
+                  list.setOnItemLongClickListener((p, v, i, id) -> {
+                      if (mode.equals("trash")) trashItem(adapter.items.get(i)); else toggle(adapter.items.get(i));
+                      return true;
+                  });
+                  page.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+                  actions = Ui.box(this, false);
+                  HorizontalScrollView h = new HorizontalScrollView(this);
+                  h.setBackgroundColor(Ui.CARD);
+                  h.addView(actions);
+                  page.addView(h, -1, -2);
+                  root.addView(page);
+                  query = "";
+                  updateActions();
+              }
+
+              void show(String title, List<Fs.Item> items, String newMode) {
+                  mode = newMode; dir = null; generation++;
+                  listPage(title);
+                  source = items;
+                  refreshList();
+              }
+
+              void browse(String path) {
+                  if (Fs.needsShell(path) && !needShizuku()) return;
+                  mode = "browse"; dir = path;
+                  listPage(path.equals(Fs.SD) ? "Internal storage" : path);
+                  reload();
+              }
+
+              void reload() {
+                  if (!mode.equals("browse")) {
+                      List<Fs.Item> keep = new ArrayList<>();
+                      for (Fs.Item i : source) if (Fs.exists(i.path)) keep.add(i);
+                      source = keep;
+                      refreshList();
+                      return;
+                  }
+                  final String d = dir;
+                  final int gen = ++generation;
+                  final List<Fs.Item> out = new ArrayList<>();
+                  Ui.bg(this, () -> out.addAll(Fs.list(d)), () -> {
+                      if (gen != generation) return;
+                      int sort = prefs.getInt("sort", 0);
+                      Collections.sort(out, (x, y) -> x.dir != y.dir ? (x.dir ? -1 : 1)
+                              : sort == 1 ? Long.compare(y.time, x.time) : sort == 2 ? Long.compare(y.size, x.size)
+                              : x.name.compareToIgnoreCase(y.name));
+                      source = out;
+                      refreshList();
+                  });
+              }
+
+              void refreshList() {
+                  List<Fs.Item> r = new ArrayList<>();
+                  boolean hidden = prefs.getBoolean("hidden", false) || mode.equals("trash");
+                  for (Fs.Item i : source)
+                      if ((hidden || !i.name.startsWith(".")) && i.name.toLowerCase().contains(query.toLowerCase())) r.add(i);
+                  adapter.items = r;
+                  adapter.notifyDataSetChanged();
+              }
+
+              void toggle(Fs.Item it) {
+                  if (!adapter.selected.remove(it.path)) adapter.selected.add(it.path);
+                  adapter.notifyDataSetChanged();
+                  updateActions();
+              }
+
+              void action(String s, Runnable r) { actions.addView(Ui.button(this, s, v -> r.run())); }
+
+              void updateActions() {
+                  actions.removeAllViews();
+                  int n = adapter.selected.size();
+                  if (n == 0) {
+                      if (mode.equals("browse")) {
+                          if (!clip.isEmpty()) {
+                              action("📋 Paste (" + clip.size() + ")", this::paste);
+                              action("✖ Cancel", () -> { clip.clear(); updateActions(); });
+                          }
+                          action("＋ Folder", () -> Ui.ask(this, "Naya folder", "", s -> {
+                              if (valid(s)) work(() -> Fs.mkdir(dir + "/" + s));
+                          }));
+                          action("＋ File", () -> Ui.ask(this, "Nayi file", "note.txt", s -> {
+                              if (valid(s)) work(() -> Fs.write(Fs.free(dir, s), new byte[0]));
+                          }));
+                      }
+                      return;
+                  }
+                  List<String> sel = new ArrayList<>(adapter.selected);
+                  String one = sel.get(0);
+                  action(n + " ✖", this::clearSelection);
+                  action("All", () -> { for (Fs.Item i : adapter.items) adapter.selected.add(i.path); adapter.notifyDataSetChanged(); updateActions(); });
+                  action("Copy", () -> pick(sel, false));
+                  action("Move", () -> pick(sel, true));
+                  action("Delete", () -> delete(sel));
+                  action("ZIP", () -> zip(sel));
+                  action("☆ Star", () -> {
+                      Set<String> s = new HashSet<>(prefs.getStringSet("star", new HashSet<>()));
+                      for (String p : sel) if (!s.remove(p)) s.add(p);
+                      prefs.edit().putStringSet("star", s).apply();
+                      clearSelection();
+                      Ui.toast(this, "Starred update ho gaya");
+                  });
+                  if (n == 1) {
+                      action("Rename", () -> {
+                          String old = new File(one).getName();
+                          Ui.ask(this, "Rename", old, s -> {
+                              if (!valid(s) || s.equals(old)) return;
+                              String to = new File(one).getParent() + "/" + s;
+                              work(() -> {
+                                  if (Fs.exists(to)) throw new Exception("Is naam ki file pehle se hai");
+                                  Fs.transfer(one, to, true);
+                              });
+                          });
+                      });
+                      action("Share", () -> Ui.external(this, one, true));
+                      action("Open with", () -> Ui.external(this, one, false));
+                      action("Extract", () -> extract(one));
+                      action("Info", () -> {
+                          for (Fs.Item i : adapter.items) if (i.path.equals(one))
+                              new AlertDialog.Builder(this).setTitle(i.name).setMessage("Path: " + i.path
+                                      + (i.dir ? "" : "\nSize: " + Fs.size(i.size)) + "\nModified: " + new Date(i.time)).show();
+                      });
+                  }
+              }
+
+              boolean valid(String s) {
+                  boolean ok = !s.isEmpty() && !s.contains("/") && !s.equals(".") && !s.equals("..");
+                  if (!ok) Ui.toast(this, "Galat naam");
+                  return ok;
+              }
+
+              void clearSelection() { adapter.selected.clear(); adapter.notifyDataSetChanged(); updateActions(); }
+
+              void work(Ui.Job job) {
+                  Ui.toast(this, "Kaam ho raha hai...");
+                  Ui.bg(this, job, () -> {
+                      if (mode.equals("home")) return;
+                      clearSelection();
+                      reload();
+                      scan();
+                  });
+              }
+
+              void pick(List<String> sel, boolean move) {
+                  clip = sel; cut = move;
+                  Ui.toast(this, "Folder kholkar Paste dabayein");
+                  browse(dir != null ? dir : Fs.SD);
+              }
+
+              void paste() {
+                  List<String> items = new ArrayList<>(clip);
+                  boolean move = cut;
+                  String d = dir;
+                  clip.clear();
+                  work(() -> { for (String s : items) Fs.transfer(s, Fs.free(d, new File(s).getName()), move); });
+              }
+
+              void delete(List<String> sel) {
+                  boolean permanent = false;
+                  for (String s : sel) if (Fs.needsShell(s) || !s.startsWith(Fs.SD + "/") || s.startsWith(TRASH)) permanent = true;
+                  boolean forever = permanent;
+                  Ui.confirm(this, sel.size() + (forever ? " item HAMESHA ke liye delete karein?" : " item Trash me bhejein?"), () -> work(() -> {
+                      if (!forever) new File(TRASH).mkdirs();
+                      for (String s : sel) {
+                          if (forever) Fs.delete(s);
+                          else {
+                              String to = Fs.free(TRASH, new File(s).getName());
+                              Fs.transfer(s, to, true);
+                              prefs.edit().putString("t:" + to, s).apply();
+                          }
+                      }
+                  }));
+              }
+
+              void trash() {
+                  List<Fs.Item> items = new ArrayList<>();
+                  File[] c = new File(TRASH).listFiles();
+                  if (c != null) for (File f : c) items.add(new Fs.Item(f.getPath(), f.isDirectory(), f.length(), f.lastModified()));
+                  show("Trash", items, "trash");
+              }
+
+              void trashItem(Fs.Item it) {
+                  new AlertDialog.Builder(this).setTitle(it.name).setItems(new String[]{"Restore", "Delete forever", "Empty trash"}, (d, i) -> {
+                      if (i == 0) {
+                          String old = prefs.getString("t:" + it.path, Fs.SD + "/" + it.name);
+                          work(() -> {
+                              File parent = new File(old).getParentFile();
+                              parent.mkdirs();
+                              Fs.transfer(it.path, Fs.free(parent.getPath(), new File(old).getName()), true);
+                          });
+                      } else if (i == 1) Ui.confirm(this, "Hamesha ke liye delete?", () -> work(() -> Fs.delete(it.path)));
+                      else Ui.confirm(this, "Poora Trash khali karein?", () -> {
+                          List<Fs.Item> copy = new ArrayList<>(source);
+                          work(() -> { for (Fs.Item x : copy) Fs.delete(x.path); });
+                      });
+                  }).show();
+              }
+
+              void starred() {
+                  List<Fs.Item> r = new ArrayList<>();
+                  for (String p : prefs.getStringSet("star", new HashSet<>())) {
+                      File f = new File(p);
+                      if (Fs.exists(p)) r.add(new Fs.Item(p, f.isDirectory(), f.length(), f.lastModified()));
+                  }
+                  show("Starred", r, "starred");
+              }
+
+              void zip(List<String> sel) {
+                  for (String s : sel) if (Fs.needsShell(s)) { Ui.toast(this, "Pehle ise internal storage me copy karein"); return; }
+                  String base = dir != null && !Fs.needsShell(dir) ? dir : Fs.SD + "/Download";
+                  Ui.ask(this, "ZIP ka naam", "archive.zip", name -> {
+                      if (!valid(name)) return;
+                      Ui.ask(this, "Password (khali chhod sakte hain)", "", pass -> work(() -> {
+                          new File(base).mkdirs();
+                          Arc.zip(sel, new File(Fs.free(base, name.endsWith(".zip") ? name : name + ".zip")), pass);
+                      }));
+                  });
+              }
+
+              void extract(String path) {
+                  if (!Fs.isArchive(path) && !Fs.ext(path).equals("apk")) { Ui.toast(this, "Ye archive nahi hai"); return; }
+                  String parent = new File(path).getParent();
+                  String base = Fs.needsShell(parent) ? Fs.SD + "/Download" : parent;
+                  String n = new File(path).getName();
+                  String folder = n.substring(0, Math.max(1, n.lastIndexOf('.')));
+                  Ui.ask(this, "Password (nahi hai to khali chhodein)", "", pass -> work(() -> {
+                      File src = Fs.local(getCacheDir(), path);
+                      Arc.process(src, new File(Fs.free(base, folder)), pass);
+                  }));
+              }
+
+              void menu() {
+                  new AlertDialog.Builder(this).setItems(new String[]{"Sort: name", "Sort: newest", "Sort: biggest", "Show/hide hidden", "Refresh", "Home"}, (d, i) -> {
+                      if (i < 3) prefs.edit().putInt("sort", i).apply();
+                      if (i == 3) prefs.edit().putBoolean("hidden", !prefs.getBoolean("hidden", false)).apply();
+                      if (i == 5) home(); else reload();
+                  }).show();
+              }
+
+              void apps() {
+                  PackageManager pm = getPackageManager();
+                  List<ResolveInfo> r = pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
+                  Collections.sort(r, (a, b) -> a.loadLabel(pm).toString().compareToIgnoreCase(b.loadLabel(pm).toString()));
+                  String[] names = new String[r.size()];
+                  for (int i = 0; i < names.length; i++) names[i] = r.get(i).loadLabel(pm).toString();
+                  new AlertDialog.Builder(this).setTitle("Apps").setItems(names, (d, i) ->
+                          startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                  Uri.parse("package:" + r.get(i).activityInfo.packageName)))).show();
+              }
+
+              @Override public void onBackPressed() {
+                  if (mode.equals("home")) { super.onBackPressed(); return; }
+                  if (!adapter.selected.isEmpty()) { clearSelection(); return; }
+                  if (mode.equals("browse") && !dir.equals(Fs.SD) && !dir.equals("/")) {
+                      String p = new File(dir).getParent();
+                      if (p != null && !p.equals("/storage/emulated") && !p.equals("/storage") && (!Fs.needsShell(p) || Fs.shizukuReady())) {
+                          browse(p);
+                          return;
+                      }
+                  }
+                  home();
+              }
+          }
+          END_OF_FILE
+
+      - name: Write Ui.java
+        run: |
+          mkdir -p "$(dirname 'app/src/main/java/com/myfiles/manager/Ui.java')"
+          cat > 'app/src/main/java/com/myfiles/manager/Ui.java' <<'END_OF_FILE'
+          package com.myfiles.manager;
+
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.graphics.*;
+          import android.graphics.drawable.GradientDrawable;
+          import android.media.MediaMetadataRetriever;
+          import android.net.Uri;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.text.TextUtils;
+          import android.util.LruCache;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.webkit.MimeTypeMap;
+          import android.widget.*;
+          import androidx.core.content.FileProvider;
+          import java.io.File;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+
+          public class Ui {
+              public static final int BG = 0xFF182225, CARD = 0xFF0E1416, TEXT = 0xFFE1E3E4, SUB = 0xFFAFB5B7,
+                      ACCENT = 0xFF004F58, ICON = 0xFFA6EEFA;
+              static final Handler main = new Handler(Looper.getMainLooper());
+              static final ExecutorService io = Executors.newSingleThreadExecutor();
+              static final ExecutorService thumbs = Executors.newFixedThreadPool(3);
+              static final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(24 * 1024 * 1024) {
+                  @Override protected int sizeOf(String k, Bitmap b) { return b.getByteCount(); }
+              };
+
+              public interface Job { void run() throws Throwable; }
+              public interface Text { void got(String s); }
+
+              public static void bg(Activity a, Job job, Runnable done) {
+                  io.execute(() -> {
+                      String err = null;
+                      try { job.run(); }
+                      catch (Throwable e) { err = e.getMessage() == null ? e.toString() : e.getMessage(); }
+                      final String m = err;
+                      main.post(() -> {
+                          if (a.isDestroyed()) return;
+                          if (m != null) toast(a, m);
+                          if (done != null) done.run();
+                      });
+                  });
+              }
+
+              public static void toast(Context c, String s) { Toast.makeText(c, s, Toast.LENGTH_LONG).show(); }
+              public static int dp(Context c, int v) { return Math.round(v * c.getResources().getDisplayMetrics().density); }
+
+              public static GradientDrawable round(Context c, int color, int radius) {
+                  GradientDrawable g = new GradientDrawable();
+                  g.setColor(color); g.setCornerRadius(dp(c, radius));
+                  return g;
+              }
+
+              public static TextView text(Context c, String s, int sp, int color) {
+                  TextView t = new TextView(c);
+                  t.setText(s); t.setTextSize(sp); t.setTextColor(color);
+                  return t;
+              }
+
+              public static LinearLayout box(Context c, boolean vertical) {
+                  LinearLayout l = new LinearLayout(c);
+                  l.setOrientation(vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+                  if (!vertical) l.setGravity(Gravity.CENTER_VERTICAL);
+                  return l;
+              }
+
+              public static TextView button(Context c, String s, View.OnClickListener l) {
+                  TextView t = text(c, s, 15, TEXT);
+                  t.setGravity(Gravity.CENTER);
+                  t.setPadding(dp(c, 16), dp(c, 12), dp(c, 16), dp(c, 12));
+                  t.setOnClickListener(l);
+                  return t;
+              }
+
+              public static TextView title(Context c, String s) {
+                  TextView t = text(c, s, 20, TEXT);
+                  t.setSingleLine(); t.setEllipsize(TextUtils.TruncateAt.START);
+                  t.setPadding(dp(c, 8), dp(c, 14), dp(c, 8), dp(c, 14));
+                  return t;
+              }
+
+              public static void ask(Context c, String title, String initial, Text ok) {
+                  EditText e = new EditText(c);
+                  e.setText(initial); e.setSingleLine();
+                  new AlertDialog.Builder(c).setTitle(title).setView(e)
+                          .setPositiveButton("OK", (d, w) -> ok.got(e.getText().toString().trim()))
+                          .setNegativeButton("Cancel", null).show();
+              }
+
+              public static void confirm(Context c, String msg, Runnable ok) {
+                  new AlertDialog.Builder(c).setMessage(msg)
+                          .setPositiveButton("Haan", (d, w) -> ok.run())
+                          .setNegativeButton("Nahi", null).show();
+              }
+
+              static Bitmap decode(String path, int max) {
+                  BitmapFactory.Options o = new BitmapFactory.Options();
+                  o.inJustDecodeBounds = true;
+                  BitmapFactory.decodeFile(path, o);
+                  int s = 1;
+                  while (Math.max(o.outWidth, o.outHeight) / s > max) s *= 2;
+                  o.inJustDecodeBounds = false; o.inSampleSize = s;
+                  return BitmapFactory.decodeFile(path, o);
+              }
+
+              public static void thumb(ImageView v, String path) {
+                  v.setTag(path);
+                  v.setImageBitmap(null);
+                  v.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                  Bitmap b = cache.get(path);
+                  if (b != null) { v.setImageBitmap(b); return; }
+                  thumbs.execute(() -> {
+                      if (!path.equals(v.getTag())) return;
+                      Bitmap r = null;
+                      try {
+                          File f = Fs.local(v.getContext().getCacheDir(), path);
+                          if (Fs.isImage(path)) r = decode(f.getPath(), 360);
+                          else {
+                              MediaMetadataRetriever m = new MediaMetadataRetriever();
+                              try {
+                                  m.setDataSource(f.getPath());
+                                  Bitmap x = m.getFrameAtTime();
+                                  if (x != null) r = Bitmap.createScaledBitmap(x, 240, Math.max(1, 240 * x.getHeight() / x.getWidth()), true);
+                              } finally { m.release(); }
+                          }
+                      } catch (Throwable ignored) { }
+                      if (r == null) return;
+                      cache.put(path, r);
+                      final Bitmap done = r;
+                      main.post(() -> { if (path.equals(v.getTag())) v.setImageBitmap(done); });
+                  });
+              }
+
+              /** Opens with our viewer when possible, otherwise with another app. */
+              public static void open(Activity a, String path) {
+                  String n = path.substring(path.lastIndexOf('/') + 1);
+                  boolean other = n.toLowerCase().endsWith(".apk") || Fs.in(n, "doc docx xls xlsx ppt pptx odt epub");
+                  if (other) external(a, path, false);
+                  else a.startActivity(new Intent(a, ViewerActivity.class).putExtra("path", path));
+              }
+
+              public static void external(Activity a, String path, boolean share) {
+                  final File[] f = new File[1];
+                  bg(a, () -> f[0] = Fs.local(a.getCacheDir(), path), () -> {
+                      if (f[0] == null) return;
+                      try {
+                          Uri u = FileProvider.getUriForFile(a, a.getPackageName() + ".files", f[0]);
+                          String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(Fs.ext(f[0].getName()));
+                          if (Fs.ext(path).equals("apk")) mime = "application/vnd.android.package-archive";
+                          if (mime == null) mime = "*/*";
+                          Intent i = share ? new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, u)
+                                  : new Intent(Intent.ACTION_VIEW).setDataAndType(u, mime);
+                          i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                          a.startActivity(Intent.createChooser(i, share ? "Share" : "Open with"));
+                      } catch (Exception e) { toast(a, "Nahi khul saka: " + e.getMessage()); }
+                  });
+              }
+          }
+          END_OF_FILE
+
+      - name: Write ViewerActivity.java
+        run: |
+          mkdir -p "$(dirname 'app/src/main/java/com/myfiles/manager/ViewerActivity.java')"
+          cat > 'app/src/main/java/com/myfiles/manager/ViewerActivity.java' <<'END_OF_FILE'
+          package com.myfiles.manager;
+
+          import android.app.Activity;
+          import android.graphics.Bitmap;
+          import android.graphics.Color;
+          import android.graphics.Matrix;
+          import android.graphics.pdf.PdfRenderer;
+          import android.os.Bundle;
+          import android.os.ParcelFileDescriptor;
+          import android.text.InputType;
+          import android.view.Gravity;
+          import android.view.MotionEvent;
+          import android.view.ScaleGestureDetector;
+          import android.widget.*;
+          import java.io.*;
+          import java.nio.ByteBuffer;
+          import java.nio.charset.CharacterCodingException;
+          import java.nio.charset.StandardCharsets;
+          import java.util.List;
+
+          /** Image, video, audio, PDF, archive, text editor and hex view. */
+          public class ViewerActivity extends Activity {
+              String path;
+              File file;
+              LinearLayout l, top;
+              PdfRenderer pdf;
+              int pageNo;
+              VideoView video;
+
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  path = getIntent().getStringExtra("path");
+                  l = Ui.box(this, true);
+                  l.setBackgroundColor(Ui.BG);
+                  l.setFitsSystemWindows(true);
+                  top = Ui.box(this, false);
+                  top.addView(Ui.button(this, "←", v -> finish()));
+                  top.addView(Ui.title(this, new File(path).getName()), new LinearLayout.LayoutParams(0, -2, 1));
+                  top.addView(Ui.button(this, "Share", v -> Ui.external(this, path, true)));
+                  top.addView(Ui.button(this, "⋮", v -> Ui.external(this, path, false)));
+                  l.addView(top);
+                  setContentView(l);
+                  Ui.bg(this, () -> file = Fs.local(getCacheDir(), path), () -> {
+                      if (file == null) return;
+                      try { render(); } catch (Exception e) { Ui.toast(this, "Nahi khul saka: " + e.getMessage()); }
+                  });
+              }
+
+              void fill(android.view.View v) { l.addView(v, new LinearLayout.LayoutParams(-1, 0, 1)); }
+
+              void render() throws Exception {
+                  String n = file.getName();
+                  if (Fs.isImage(n)) {
+                      ImageView img = new ImageView(this);
+                      img.setImageBitmap(Ui.decode(file.getPath(), 2560));
+                      img.setRotation(VisionActivity.rotation(file.getPath()));
+                      ScaleGestureDetector zoom = new ScaleGestureDetector(this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                          @Override public boolean onScale(ScaleGestureDetector d) {
+                              float s = Math.max(1f, Math.min(6f, img.getScaleX() * d.getScaleFactor()));
+                              img.setScaleX(s); img.setScaleY(s);
+                              return true;
+                          }
+                      });
+                      img.setOnTouchListener((v, e) -> { zoom.onTouchEvent(e); return true; });
+                      fill(img);
+                  } else if (Fs.isVideo(n) || Fs.isAudio(n)) {
+                      FrameLayout f = new FrameLayout(this);
+                      video = new VideoView(this);
+                      f.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+                      fill(f);
+                      MediaController c = new MediaController(this);
+                      c.setAnchorView(f);
+                      video.setMediaController(c);
+                      video.setVideoPath(file.getPath());
+                      video.setOnPreparedListener(m -> { video.start(); c.show(0); });
+                  } else if (Fs.ext(n).equals("pdf")) {
+                      pdf = new PdfRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY));
+                      ImageView img = new ImageView(this);
+                      fill(img);
+                      LinearLayout nav = Ui.box(this, false);
+                      TextView num = Ui.text(this, "", 15, Ui.TEXT);
+                      num.setGravity(Gravity.CENTER);
+                      nav.addView(Ui.button(this, "◀", v -> page(img, num, -1)));
+                      nav.addView(num, new LinearLayout.LayoutParams(0, -2, 1));
+                      nav.addView(Ui.button(this, "▶", v -> page(img, num, 1)));
+                      l.addView(nav);
+                      page(img, num, 0);
+                  } else if (Fs.isArchive(n)) {
+                      ListView list = new ListView(this);
+                      fill(list);
+                      final List<String>[] names = new List[1];
+                      Ui.bg(this, () -> names[0] = Arc.process(file, null, null), () -> {
+                          if (names[0] != null) list.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, names[0]));
+                      });
+                  } else text();
+              }
+
+              void page(ImageView img, TextView num, int step) {
+                  int next = pageNo + step;
+                  if (next < 0 || next >= pdf.getPageCount()) return;
+                  pageNo = next;
+                  try (PdfRenderer.Page p = pdf.openPage(pageNo)) {
+                      int w = 1440, h = Math.max(1, w * p.getHeight() / p.getWidth());
+                      Bitmap bm = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                      bm.eraseColor(Color.WHITE);
+                      p.render(bm, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                      img.setImageBitmap(bm);
+                  }
+                  num.setText((pageNo + 1) + " / " + pdf.getPageCount());
+              }
+
+              void text() throws IOException {
+                  int max = 200 * 1024;
+                  byte[] data = new byte[(int) Math.min(file.length(), max)];
+                  try (DataInputStream in = new DataInputStream(new FileInputStream(file))) { in.readFully(data); }
+                  String s = null;
+                  boolean binary = false;
+                  for (byte x : data) if (x == 0) { binary = true; break; }
+                  if (!binary) {
+                      try { s = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString(); }
+                      catch (CharacterCodingException e) { binary = true; }
+                  }
+                  boolean editable = !binary && file.length() <= max;
+                  if (binary) {
+                      StringBuilder h = new StringBuilder("Binary file (hex view)\n\n");
+                      for (int i = 0; i < Math.min(data.length, 8192); i += 8) {
+                          h.append(String.format("%06X  ", i));
+                          for (int j = i; j < Math.min(i + 8, data.length); j++) h.append(String.format("%02X ", data[j] & 255));
+                          h.append('\n');
+                      }
+                      s = h.toString();
+                  }
+                  EditText e = new EditText(this);
+                  e.setText(s);
+                  e.setTextColor(Ui.TEXT);
+                  e.setTypeface(android.graphics.Typeface.MONOSPACE);
+                  e.setTextSize(13);
+                  e.setGravity(Gravity.TOP);
+                  if (!editable) e.setInputType(InputType.TYPE_NULL);
+                  e.setSingleLine(false);
+                  fill(e);
+                  if (editable) top.addView(Ui.button(this, "Save", v -> {
+                      String t = e.getText().toString();
+                      Ui.bg(this, () -> { Fs.write(path, Fs.utf8(t)); Ui.main.post(() -> Ui.toast(this, "Save ho gaya")); }, null);
+                  }));
+              }
+
+              @Override protected void onDestroy() {
+                  if (video != null) video.stopPlayback();
+                  if (pdf != null) pdf.close();
+                  super.onDestroy();
+              }
+          }
+          END_OF_FILE
+
+      - name: Write VisionActivity.java
+        run: |
+          mkdir -p "$(dirname 'app/src/main/java/com/myfiles/manager/VisionActivity.java')"
+          cat > 'app/src/main/java/com/myfiles/manager/VisionActivity.java' <<'END_OF_FILE'
+          package com.myfiles.manager;
+
+          import android.app.Activity;
+          import android.content.SharedPreferences;
+          import android.graphics.Bitmap;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.widget.*;
+          import com.google.android.gms.tasks.Tasks;
+          import com.google.mlkit.vision.common.InputImage;
+          import com.google.mlkit.vision.face.FaceDetection;
+          import com.google.mlkit.vision.face.FaceDetector;
+          import com.google.mlkit.vision.text.TextRecognition;
+          import com.google.mlkit.vision.text.TextRecognizer;
+          import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+          import java.util.*;
+
+          /** On-device scan: no photo leaves the phone. */
+          public class VisionActivity extends Activity {
+              final List<String> faces = new ArrayList<>(), docs = new ArrayList<>(), shown = new ArrayList<>();
+              BaseAdapter adapter;
+              TextView status, faceTab, docTab;
+              boolean docMode;
+              volatile boolean stop;
+
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  LinearLayout l = Ui.box(this, true);
+                  l.setBackgroundColor(Ui.BG);
+                  l.setFitsSystemWindows(true);
+                  LinearLayout tabs = Ui.box(this, false);
+                  tabs.addView(Ui.button(this, "←", v -> finish()));
+                  faceTab = Ui.button(this, "🙂 Face", v -> select(false));
+                  docTab = Ui.button(this, "📄 Documents", v -> select(true));
+                  tabs.addView(faceTab, new LinearLayout.LayoutParams(0, -2, 1));
+                  tabs.addView(docTab, new LinearLayout.LayoutParams(0, -2, 1));
+                  l.addView(tabs);
+                  status = Ui.text(this, "Photos check ho rahi hain...", 13, Ui.SUB);
+                  status.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), 0, Ui.dp(this, 8));
+                  l.addView(status);
+                  GridView g = new GridView(this);
+                  g.setNumColumns(3);
+                  g.setHorizontalSpacing(Ui.dp(this, 2));
+                  g.setVerticalSpacing(Ui.dp(this, 2));
+                  adapter = new BaseAdapter() {
+                      public int getCount() { return shown.size(); }
+                      public Object getItem(int i) { return shown.get(i); }
+                      public long getItemId(int i) { return i; }
+                      public View getView(int i, View v, ViewGroup p) {
+                          ImageView img = v == null ? new ImageView(VisionActivity.this) : (ImageView) v;
+                          img.setLayoutParams(new AbsListView.LayoutParams(-1, p.getWidth() / 3));
+                          Ui.thumb(img, shown.get(i));
+                          return img;
+                      }
+                  };
+                  g.setAdapter(adapter);
+                  g.setOnItemClickListener((p, v, i, id) -> Ui.open(this, shown.get(i)));
+                  l.addView(g, new LinearLayout.LayoutParams(-1, 0, 1));
+                  setContentView(l);
+                  select(false);
+                  new Thread(this::scan).start();
+              }
+
+              void select(boolean d) {
+                  docMode = d;
+                  faceTab.setBackground(Ui.round(this, d ? Ui.BG : Ui.ACCENT, 20));
+                  docTab.setBackground(Ui.round(this, d ? Ui.ACCENT : Ui.BG, 20));
+                  refresh();
+              }
+
+              void refresh() {
+                  shown.clear();
+                  shown.addAll(docMode ? docs : faces);
+                  adapter.notifyDataSetChanged();
+              }
+
+              void scan() {
+                  List<Fs.Item> photos = MainActivity.category("Images");
+                  SharedPreferences cache = getSharedPreferences("vision", 0);
+                  FaceDetector fd = FaceDetection.getClient();
+                  TextRecognizer tr = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+                  try {
+                      for (int i = 0; i < photos.size() && !stop; i++) {
+                          Fs.Item p = photos.get(i);
+                          String key = p.path + "|" + p.time;
+                          int flags = cache.getInt(key, -1);
+                          if (flags < 0) {
+                              try {
+                                  Bitmap bm = Ui.decode(p.path, 1280);
+                                  if (bm == null) continue;
+                                  InputImage img = InputImage.fromBitmap(bm, rotation(p.path));
+                                  flags = 0;
+                                  if (!Tasks.await(fd.process(img)).isEmpty()) flags |= 1;
+                                  // A photo with a good amount of readable text counts as a document
+                                  if (Tasks.await(tr.process(img)).getText().replaceAll("\\s", "").length() >= 120) flags |= 2;
+                                  bm.recycle();
+                                  cache.edit().putInt(key, flags).apply();
+                              } catch (Exception | OutOfMemoryError e) { continue; }
+                          }
+                          final int f = flags, done = i + 1, total = photos.size();
+                          runOnUiThread(() -> {
+                              if (isDestroyed()) return;
+                              if ((f & 1) != 0) faces.add(p.path);
+                              if ((f & 2) != 0) docs.add(p.path);
+                              if (f != 0 || done % 20 == 0 || done == total) refresh();
+                              status.setText(done + " / " + total + "  •  Face: " + faces.size() + "  •  Documents: " + docs.size());
+                          });
+                      }
+                      if (photos.isEmpty()) runOnUiThread(() -> status.setText("Photos nahi mili. Home par thoda ruk kar dobara kholein."));
+                  } finally { fd.close(); tr.close(); }
+              }
+
+              static int rotation(String path) {
+                  try {
+                      int o = new android.media.ExifInterface(path).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1);
+                      return o == 6 ? 90 : o == 3 ? 180 : o == 8 ? 270 : 0;
+                  } catch (Exception e) { return 0; }
+              }
+
+              @Override protected void onDestroy() { stop = true; super.onDestroy(); }
+          }
+          END_OF_FILE
+
+      - name: Build APK
+        run: gradle assembleDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: MyFiles-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
