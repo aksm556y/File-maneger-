@@ -49,8 +49,8 @@ jobs:
                   applicationId 'com.myfiles.manager'
                   minSdk 26
                   targetSdk 34
-                  versionCode 2
-                  versionName '2.0'
+                  versionCode 3
+                  versionName '2.1'
                   ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
               }
               buildTypes { debug { debuggable false } }
@@ -867,7 +867,39 @@ jobs:
               static volatile Map<String, Long> sizes = new HashMap<>();
               static volatile List<Fs.Item> all = new ArrayList<>();
 
-              static synchronized void load(Context c) {
+              static volatile long signature;
+
+              /** Shows the list saved last time, before Android's database is read again. */
+              static void restore(Context c) {
+                  if (!all.isEmpty()) return;
+                  List<Fs.Item> out = new ArrayList<>();
+                  try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(
+                          c.openFileInput("index.txt"), java.nio.charset.StandardCharsets.UTF_8))) {
+                      String s;
+                      while ((s = r.readLine()) != null) {
+                          String[] a = s.split("\t", 3);
+                          if (a.length == 3) out.add(new Fs.Item(a[2], false, Long.parseLong(a[0]), Long.parseLong(a[1])));
+                      }
+                  } catch (Exception e) { return; }
+                  apply(out);
+              }
+
+              private static void save(Context c, List<Fs.Item> list) {
+                  try (java.io.Writer w = new java.io.BufferedWriter(new java.io.OutputStreamWriter(
+                          c.openFileOutput("index.tmp", 0), java.nio.charset.StandardCharsets.UTF_8))) {
+                      for (Fs.Item i : list) if (i.path.indexOf('\n') < 0) w.write(i.size + "\t" + i.time + "\t" + i.path + "\n");
+                  } catch (Exception e) { return; }
+                  c.getFileStreamPath("index.tmp").renameTo(c.getFileStreamPath("index.txt"));
+              }
+
+              private static long sign(List<Fs.Item> list) {
+                  long h = list.size();
+                  for (Fs.Item i : list) h = 31 * h + i.path.hashCode() + i.size + i.time;
+                  return h;
+              }
+
+              /** Returns true when something changed since the last time. */
+              static synchronized boolean load(Context c) {
                   List<Fs.Item> out = new ArrayList<>();
                   String[] cols = {MediaStore.MediaColumns.DATA, MediaStore.MediaColumns.SIZE,
                           MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.MIME_TYPE};
@@ -882,6 +914,13 @@ jobs:
                           out.add(new Fs.Item(p, false, size, q.getLong(2) * 1000));
                       }
                   }
+                  if (sign(out) == signature) return false;
+                  apply(out);
+                  save(c, out);
+                  return true;
+              }
+
+              private static void apply(List<Fs.Item> out) {
                   Map<String, List<Fs.Item>> m = new HashMap<>();
                   Map<String, Long> s = new HashMap<>();
                   for (String k : CATS) { m.put(k, new ArrayList<>()); s.put(k, 0L); }
@@ -897,6 +936,7 @@ jobs:
                       if (m.get("Recent").size() < 100) add(m, s, "Recent", i);
                   }
                   all = out; cats = m; sizes = s;
+                  signature = sign(out);
               }
 
               private static void add(Map<String, List<Fs.Item>> m, Map<String, Long> s, String k, Fs.Item i) {
@@ -951,7 +991,8 @@ jobs:
               List<Fs.Item> source = new ArrayList<>();
               static List<String> clip = new ArrayList<>();
               static boolean cut;
-              final Map<String, Parcelable> scroll = new HashMap<>();
+              static final Map<String, Parcelable> scroll = new HashMap<>();
+              static final Map<String, List<Fs.Item>> folders = new HashMap<>();
               int generation, homeScroll;
               long loaded;
               ScrollView homeView;
@@ -974,7 +1015,27 @@ jobs:
                   setContentView(root);
                   Shizuku.addRequestPermissionResultListener(permission);
                   if (!Compat.hasAllFiles(this)) Ui.confirm(this, "Files dekhne ke liye 'All files access' on karein", () -> Compat.requestAllFiles(this));
+                  Index.restore(getApplicationContext());
+                  String last = prefs.getString("lastDir", ""), cat = prefs.getString("lastCat", "");
+                  int at = prefs.getInt("lastPos", 0);
                   home();
+                  // Come back to where the user left off
+                  if (Compat.hasAllFiles(this)) {
+                      if (!last.isEmpty() && !Fs.needsShell(last) && new File(last).isDirectory()) {
+                          browse(last);
+                          list.post(() -> list.setSelection(at));
+                      } else if (Arrays.asList(Index.CATS).contains(cat)) {
+                          show(cat, Index.get(cat), "category");
+                          list.post(() -> list.setSelection(at));
+                      }
+                  }
+              }
+
+              @Override protected void onStop() {
+                  super.onStop();
+                  prefs.edit().putString("lastDir", mode.equals("browse") ? dir : "")
+                          .putString("lastCat", mode.equals("category") ? title : "")
+                          .putInt("lastPos", mode.equals("home") || list == null ? 0 : list.getFirstVisiblePosition()).apply();
               }
 
               @Override protected void onDestroy() {
@@ -990,7 +1051,11 @@ jobs:
               /** Runs in the background; the screen stays usable meanwhile. */
               void refreshIndex() {
                   loaded = System.currentTimeMillis();
-                  Ui.bg(this, () -> Index.load(getApplicationContext()), () -> { if (mode.equals("home")) home(); });
+                  final boolean[] changed = {false};
+                  // The home screen is redrawn only when files really changed
+                  Ui.bg(this, () -> changed[0] = Index.load(getApplicationContext()), () -> {
+                      if (changed[0] && mode.equals("home")) home();
+                  });
               }
 
               void navBar() {
@@ -1284,14 +1349,36 @@ jobs:
                   }
                   final String d = dir;
                   final int gen = ++generation, sort = prefs.getInt("sort", 0);
+                  final List<Fs.Item> old = folders.get(d);
+                  if (old != null) {
+                      source = sorted(old, sort);
+                      refreshList();
+                      restoreScroll(d);
+                  }
                   final List<Fs.Item> out = new ArrayList<>();
-                  Ui.bg(this, () -> out.addAll(sorted(Fs.list(d), sort)), () -> {
+                  final boolean[] ok = {false};
+                  Ui.bg(this, () -> { out.addAll(sorted(Fs.list(d), sort)); ok[0] = true; }, () -> {
+                      if (ok[0]) folders.put(d, out);
                       if (gen != generation) return;
+                      if (old != null && same(source, out)) return;
                       source = out;
                       refreshList();
-                      Parcelable at = scroll.remove(d);
-                      if (at != null) list.onRestoreInstanceState(at);
+                      restoreScroll(d);
                   });
+              }
+
+              void restoreScroll(String d) {
+                  Parcelable at = scroll.remove(d);
+                  if (at != null) list.onRestoreInstanceState(at);
+              }
+
+              static boolean same(List<Fs.Item> a, List<Fs.Item> b) {
+                  if (a.size() != b.size()) return false;
+                  for (int i = 0; i < a.size(); i++) {
+                      Fs.Item x = a.get(i), y = b.get(i);
+                      if (!x.path.equals(y.path) || x.size != y.size || x.time != y.time) return false;
+                  }
+                  return true;
               }
 
               void refreshList() {
@@ -1521,7 +1608,8 @@ jobs:
               }
 
               @Override public void onBackPressed() {
-                  if (mode.equals("home")) { super.onBackPressed(); return; }
+                  // Keep the app in memory so it reopens instantly
+                  if (mode.equals("home")) { moveTaskToBack(true); return; }
                   if (adapter != null && !adapter.selected.isEmpty()) { clearSelection(); return; }
                   if (mode.equals("browse") && !dir.equals(Fs.SD) && !dir.equals("/")) {
                       String p = new File(dir).getParent();
@@ -2179,7 +2267,7 @@ jobs:
               FileAdapter adapter;
               TextView status;
               LinearLayout top, tools;
-              boolean docMode;
+              boolean docMode, selecting;
               int shownCount = -1;
 
               final Runnable tick = new Runnable() {
@@ -2207,7 +2295,7 @@ jobs:
                   g.setAdapter(adapter);
                   g.setOnItemClickListener((p, v, i, id) -> {
                       Fs.Item it = adapter.items.get(i);
-                      if (!adapter.selected.isEmpty()) toggle(it);
+                      if (selecting) toggle(it);
                       else {
                           List<String> paths = new ArrayList<>();
                           for (Fs.Item x : adapter.items) paths.add(x.path);
@@ -2222,8 +2310,14 @@ jobs:
                   setContentView(l);
                   bars();
                   Compat.requestNotifications(this);
-                  if (Compat.hasAllFiles(this)) Compat.startService(this, new Intent(this, VisionService.class));
-                  else status.setText("Pehle Home par 'All files access' on karein");
+                  if (Compat.hasAllFiles(this)) {
+                      final int[] pending = {0};
+                      // Old results appear at once; the scan starts only for new photos
+                      Ui.bg(this, () -> pending[0] = VisionService.restore(getApplicationContext()), () -> {
+                          refresh(true);
+                          if (pending[0] > 0) Compat.startService(this, new Intent(this, VisionService.class));
+                      });
+                  } else status.setText("Pehle Home par 'All files access' on karein");
               }
 
               @Override protected void onResume() { super.onResume(); Ui.main.post(tick); }
@@ -2232,7 +2326,7 @@ jobs:
               void refresh(boolean force) {
                   Set<String> found = docMode ? VisionService.docs : VisionService.faces;
                   int total = VisionService.photos.size(), done = VisionService.done;
-                  if (total > 0) status.setText((VisionService.running ? "Background me scan: " : "Scan: ") + done + " / " + total + "  •  Mile: " + found.size());
+                  if (total > 0) status.setText((VisionService.running ? "Naye photos scan ho rahe hain: " + done + " / " + total : total + " photos") + "  •  Mile: " + found.size());
                   if (!force && found.size() == shownCount) return;
                   shownCount = found.size();
                   List<Fs.Item> r = new ArrayList<>();
@@ -2245,12 +2339,13 @@ jobs:
                   top.removeAllViews();
                   tools.removeAllViews();
                   int n = adapter.selected.size();
-                  if (n == 0) {
+                  if (!selecting) {
                       top.addView(Ui.iconButton(this, R.drawable.ic_back, v -> finish()));
                       LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
                       p.setMargins(Ui.dp(this, 4), 0, Ui.dp(this, 4), 0);
                       top.addView(Ui.chip(this, "Face", !docMode, v -> select(false)), p);
                       top.addView(Ui.chip(this, "Documents", docMode, v -> select(true)), new LinearLayout.LayoutParams(p));
+                      top.addView(Ui.chip(this, "Select", false, v -> { selecting = true; bars(); }));
                       return;
                   }
                   List<String> sel = new ArrayList<>(adapter.selected);
@@ -2269,7 +2364,10 @@ jobs:
               }
 
               void tool(int icon, String label, Runnable r) {
-                  tools.addView(Ui.action(this, icon, label, Ui.TEXT, v -> r.run()), new LinearLayout.LayoutParams(0, -2, 1));
+                  tools.addView(Ui.action(this, icon, label, Ui.TEXT, v -> {
+                      if (adapter.selected.isEmpty()) Ui.toast(this, "Pehle photo par tap karke select karein");
+                      else r.run();
+                  }), new LinearLayout.LayoutParams(0, -2, 1));
               }
 
               /** Puts files on the app clipboard; paste them from Browse. */
@@ -2290,6 +2388,7 @@ jobs:
               }
 
               void clear() {
+                  selecting = false;
                   adapter.selected.clear();
                   adapter.notifyDataSetChanged();
                   bars();
@@ -2302,6 +2401,7 @@ jobs:
               }
 
               public void toggle(Fs.Item i) {
+                  selecting = true;
                   if (!adapter.selected.remove(i.path)) adapter.selected.add(i.path);
                   adapter.notifyDataSetChanged();
                   bars();
@@ -2310,7 +2410,7 @@ jobs:
               public void more(Fs.Item i) { toggle(i); }
 
               @Override public void onBackPressed() {
-                  if (!adapter.selected.isEmpty()) clear(); else super.onBackPressed();
+                  if (selecting) clear(); else super.onBackPressed();
               }
           }
           END_OF_FILE
@@ -2351,6 +2451,38 @@ jobs:
               static volatile List<Fs.Item> photos = new ArrayList<>();
               static volatile int done;
               static volatile boolean running, stop;
+              static final Set<String> failed = ConcurrentHashMap.newKeySet();
+
+              static Map<String, Integer> saved(Context c) {
+                  Map<String, Integer> m = new HashMap<>();
+                  File store = new File(c.getFilesDir(), "vision.txt");
+                  if (store.exists()) try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(store), StandardCharsets.UTF_8))) {
+                      String s;
+                      while ((s = r.readLine()) != null) {
+                          int tab = s.indexOf('\t');
+                          if (tab > 0) try { m.put(s.substring(tab + 1), Integer.parseInt(s.substring(0, tab))); } catch (NumberFormatException ignored) { }
+                      }
+                  } catch (IOException ignored) { }
+                  return m;
+              }
+
+              /** Loads earlier results and returns how many photos are still unchecked. */
+              static synchronized int restore(Context c) {
+                  if (running) return 1;
+                  Index.restore(c);
+                  if (Index.all.isEmpty()) Index.load(c);
+                  List<Fs.Item> list = Index.get("Images");
+                  Map<String, Integer> m = saved(c);
+                  int pending = 0, ready = 0;
+                  for (Fs.Item p : list) {
+                      Integer f = m.get(p.time + "|" + p.path);
+                      if (f != null) mark(p.path, f);
+                      if (f != null || failed.contains(p.path)) ready++; else pending++;
+                  }
+                  photos = list;
+                  done = ready;
+                  return pending;
+              }
 
               @Override public IBinder onBind(Intent i) { return null; }
 
@@ -2389,21 +2521,13 @@ jobs:
                       Index.load(this);
                       List<Fs.Item> list = Index.get("Images");
                       photos = list;
-                      faces.clear(); docs.clear();
-                      // Saved results: each photo is analysed only once
-                      Map<String, Integer> saved = new HashMap<>();
+                      Map<String, Integer> saved = saved(this);
                       File store = new File(getFilesDir(), "vision.txt");
-                      if (store.exists()) try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(store), StandardCharsets.UTF_8))) {
-                          String s;
-                          while ((s = r.readLine()) != null) {
-                              int tab = s.indexOf('\t');
-                              if (tab > 0) try { saved.put(s.substring(tab + 1), Integer.parseInt(s.substring(0, tab))); } catch (NumberFormatException ignored) { }
-                          }
-                      }
                       List<Fs.Item> todo = new ArrayList<>();
                       for (Fs.Item p : list) {
                           Integer f = saved.get(p.time + "|" + p.path);
-                          if (f == null) todo.add(p); else mark(p.path, f);
+                          if (f != null) mark(p.path, f);
+                          else if (!failed.contains(p.path)) { faces.remove(p.path); docs.remove(p.path); todo.add(p); }
                       }
                       done = list.size() - todo.size();
                       if (todo.isEmpty()) return;
@@ -2419,7 +2543,7 @@ jobs:
                                   int f = analyse(p, faceDetector, reader);
                                   mark(p.path, f);
                                   synchronized (out) { out.write(f + "\t" + p.time + "|" + p.path + "\n"); }
-                              } catch (Exception | OutOfMemoryError ignored) { }
+                              } catch (Exception | OutOfMemoryError e) { failed.add(p.path); }
                               synchronized (VisionService.class) { done++; }
                           });
                           pool.shutdown();
